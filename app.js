@@ -27,6 +27,13 @@ let dutyEstimateRate = null;
 let dutyEstimateUsdRate = null;
 let dutyEstimateRateRequest = 0;
 let dutyEstimateRateController = null;
+const DUTY_ESTIMATE_SETTINGS_KEY = 'duty_estimate_prices';
+const DEFAULT_DUTY_ESTIMATE_PRICES = Object.freeze({ delivery: 900, ssd: 1300, ram8: 800, ram16: 1600, charger65: 400, charger150: 900 });
+let dutyEstimatePrices = { ...DEFAULT_DUTY_ESTIMATE_PRICES };
+let dutyEstimateSettingsReady = false;
+let dutyEstimateSettingsBusy = false;
+let dutyEstimateSettingsDirty = false;
+let dutyEstimateSettingsRow = null;
 let versionTapCount = 0;
 let versionTapTimer = null;
 let dashboardDeliveryNoteValue = [];
@@ -47,7 +54,7 @@ let quickLocationSavingId = null;
 let pendingLocationStateUndo = null;
 let locationStateToastTimer = null;
 // Змінюй номер тут під час кожного оновлення застосунку.
-const APP_VERSION = '1.12.32';
+const APP_VERSION = '1.12.34';
 const APP_VERSION_KEY = 'notebook-crm-app-version';
 const THEME_KEY = 'notebook-crm-theme';
 const DASHBOARD_DELIVERY_NOTE_KEY = 'notebook-crm-dashboard-delivery-note';
@@ -195,6 +202,124 @@ function parseEstimateNumber(value){
   return Number.isFinite(number) ? number : null;
 }
 
+function parseDutyEstimateCost(value){
+  if(!/^(?:\d+(?:[.,]\d{0,2})?|[.,]\d{1,2})$/.test(String(value).trim())) return null;
+  const number = parseEstimateNumber(value);
+  return number !== null && number <= 1000000000 ? number : null;
+}
+
+function fillDutyEstimateSettings(prices){
+  const form = document.getElementById('dutyEstimateSettingsForm');
+  for(const key of Object.keys(DEFAULT_DUTY_ESTIMATE_PRICES)){
+    const input = form.elements.namedItem(key);
+    input.value = String(prices[key]);
+    input.removeAttribute('aria-invalid');
+  }
+}
+
+function renderDutyEstimatePrices(){
+  document.querySelectorAll('[data-duty-price]').forEach(element => {
+    const price = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 }).format(dutyEstimatePrices[element.dataset.dutyPrice]);
+    element.textContent = `+${price} грн`;
+  });
+  renderDutyEstimate();
+}
+
+async function loadDutyEstimateSettings(){
+  if(dutyEstimateSettingsBusy) return;
+  dutyEstimateSettingsBusy = true;
+  dutyEstimateSettingsReady = false;
+  const fields = document.getElementById('dutyEstimateSettingsFields');
+  const notice = document.getElementById('dutyEstimateSettingsNotice');
+  const retry = document.getElementById('dutyEstimateSettingsRetry');
+  const status = document.getElementById('dutyEstimateSettingsStatus');
+  fields.disabled = true;
+  retry.disabled = true;
+  notice.hidden = true;
+  status.dataset.error = 'false';
+  status.textContent = 'Завантажую ціни…';
+  renderDutyEstimate();
+  try {
+    const { data, error } = await withRequestTimeout('Load calculator prices', signal => attachAbortSignal(
+      supabaseClient.from(SETTINGS_TABLE).select('value').eq('key', DUTY_ESTIMATE_SETTINGS_KEY).maybeSingle(), signal));
+    if(error) throw error;
+    const saved = data ? JSON.parse(data.value) : {};
+    if(!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Invalid calculator prices');
+    const prices = { ...DEFAULT_DUTY_ESTIMATE_PRICES };
+    for(const key of Object.keys(prices)){
+      if(!Object.hasOwn(saved, key)) continue;
+      if(typeof saved[key] !== 'number' || parseDutyEstimateCost(saved[key]) === null) throw new Error('Invalid calculator price');
+      prices[key] = saved[key];
+    }
+    dutyEstimatePrices = prices;
+    dutyEstimateSettingsRow = data;
+    dutyEstimateSettingsReady = true;
+    if(!dutyEstimateSettingsDirty) fillDutyEstimateSettings(prices);
+    status.textContent = dutyEstimateSettingsDirty ? 'Є незбережені зміни.' : '';
+    renderDutyEstimatePrices();
+  } catch(error){
+    document.getElementById('dutyEstimateSettingsError').textContent = 'Не вдалося завантажити ціни калькулятора. Спробуй ще раз.';
+    notice.hidden = false;
+    status.textContent = '';
+  } finally {
+    dutyEstimateSettingsBusy = false;
+    fields.disabled = !dutyEstimateSettingsReady;
+    retry.disabled = false;
+  }
+}
+
+async function saveDutyEstimateSettings(event){
+  event.preventDefault();
+  if(dutyEstimateSettingsBusy || !dutyEstimateSettingsReady) return;
+  const form = event.currentTarget;
+  const status = document.getElementById('dutyEstimateSettingsStatus');
+  const prices = {};
+  let invalidInput = null;
+  for(const key of Object.keys(DEFAULT_DUTY_ESTIMATE_PRICES)){
+    const input = form.elements.namedItem(key);
+    const price = parseDutyEstimateCost(input.value);
+    input.setAttribute('aria-invalid', String(price === null));
+    if(price === null) invalidInput ||= input;
+    prices[key] = price;
+  }
+  status.dataset.error = String(Boolean(invalidInput));
+  if(invalidInput){
+    status.textContent = 'Введи суму від 0 до 1 000 000 000 грн, до двох знаків після коми.';
+    invalidInput.focus();
+    return;
+  }
+  dutyEstimateSettingsBusy = true;
+  const fields = document.getElementById('dutyEstimateSettingsFields');
+  fields.disabled = true;
+  status.textContent = 'Зберігаю…';
+  try {
+    const value = JSON.stringify(prices);
+    const { data, error } = await withRequestTimeout('Save calculator prices', signal => {
+      const query = dutyEstimateSettingsRow
+        ? supabaseClient.from(SETTINGS_TABLE).update({ value }).eq('key', DUTY_ESTIMATE_SETTINGS_KEY).eq('value', dutyEstimateSettingsRow.value)
+        : supabaseClient.from(SETTINGS_TABLE).insert({ key: DUTY_ESTIMATE_SETTINGS_KEY, value });
+      return attachAbortSignal(query.select('key'), signal);
+    });
+    if(error) throw error;
+    if(!data?.length) throw new Error('Calculator prices changed or write access denied');
+    dutyEstimatePrices = prices;
+    dutyEstimateSettingsRow = { value };
+    dutyEstimateSettingsDirty = false;
+    document.getElementById('dutyEstimateSettingsNotice').hidden = true;
+    fillDutyEstimateSettings(prices);
+    renderDutyEstimatePrices();
+    status.textContent = 'Ціни збережено.';
+  } catch(error){
+    status.dataset.error = 'true';
+    status.textContent = 'Не вдалося зберегти ціни. Перевір підключення або завантаж ціни ще раз.';
+    document.getElementById('dutyEstimateSettingsError').textContent = 'Зміни не підтверджено. Розрахунок використовує попередні ціни.';
+    document.getElementById('dutyEstimateSettingsNotice').hidden = false;
+  } finally {
+    dutyEstimateSettingsBusy = false;
+    fields.disabled = false;
+  }
+}
+
 function renderDutyEstimate(){
   const priceInput = document.getElementById('dutyEstimatePrice');
   const price = parseEstimateNumber(priceInput.value);
@@ -205,16 +330,10 @@ function renderDutyEstimate(){
   document.getElementById('dutyEstimateError').textContent = invalidPrice
     ? 'Введи ціну від 0 до 1 000 000 000 доларів.' : '';
 
-  const chargerValue = Number(document.querySelector('input[name="dutyEstimateCharger"]:checked')?.value);
-  const extras = {
-    Delivery: document.getElementById('dutyEstimateDelivery').checked ? 900 : 0,
-    Ssd: document.getElementById('dutyEstimateSsd').checked ? 1300 : 0,
-    Ram: document.getElementById('dutyEstimateRam').checked ? 800 : 0,
-    Charger: [400, 900].includes(chargerValue) ? chargerValue : 0
-  };
-  const extrasTotal = Object.values(extras).reduce((sum, cost) => sum + cost, 0);
+  const extrasTotal = [...document.querySelectorAll('#dutyEstimateExtras [data-duty-cost]:checked')]
+    .reduce((sum, input) => sum + dutyEstimatePrices[input.dataset.dutyCost], 0);
   const values = { dutyEstimateTotalUah: null, dutyEstimateTotalEur: null };
-  if(price !== null && rate > 0 && usdRate > 0 && !invalidPrice){
+  if(price !== null && rate > 0 && usdRate > 0 && !invalidPrice && dutyEstimateSettingsReady){
     const priceEur = price * rate;
     const taxableEur = Math.max(0, priceEur - DUTY_FREE_LIMIT_EUR);
     const dutyEur = taxableEur * DUTY_RATE;
@@ -1880,6 +1999,7 @@ function switchView(name, direction = ''){
   if(name === 'stock') switchStockTab('inventory');
   if(name === 'tools'){
     updateTestTools();
+    loadDutyEstimateSettings();
     loadDutyEstimateRate();
   }
   if(name === 'catalog-admin') loadCatalogAdmin();
@@ -4091,6 +4211,23 @@ function bindUI(){
     estimate.addEventListener('input', renderDutyEstimate);
     document.getElementById('dutyEstimateRefresh').addEventListener('click', loadDutyEstimateRate);
     document.getElementById('dutyEstimateExtras').addEventListener('change', renderDutyEstimate);
+    document.getElementById('dutyEstimateSettingsRetry').addEventListener('click', loadDutyEstimateSettings);
+    const settingsForm = document.getElementById('dutyEstimateSettingsForm');
+    settingsForm.addEventListener('submit', saveDutyEstimateSettings);
+    settingsForm.addEventListener('input', event => {
+      event.target.removeAttribute('aria-invalid');
+      dutyEstimateSettingsDirty = true;
+      const status = document.getElementById('dutyEstimateSettingsStatus');
+      status.dataset.error = 'false';
+      status.textContent = 'Є незбережені зміни.';
+    });
+    document.getElementById('dutyEstimateSettingsReset').addEventListener('click', () => {
+      fillDutyEstimateSettings(DEFAULT_DUTY_ESTIMATE_PRICES);
+      dutyEstimateSettingsDirty = true;
+      const status = document.getElementById('dutyEstimateSettingsStatus');
+      status.dataset.error = 'false';
+      status.textContent = 'Стандартні ціни підставлено. Натисни «Зберегти ціни», щоб застосувати.';
+    });
     estimate.dataset.bound = '1';
   }
   const logo = document.querySelector('.logo');

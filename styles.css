@@ -269,18 +269,33 @@ body[data-theme="light"] .bad-seller-ebay-link{color:#1d4ed8}
 .duty-estimate-extra-option{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 10px;margin-top:6px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-size:13px}
 .duty-estimate-extra-option b{margin-left:auto;white-space:nowrap;font-size:12px}
 .duty-estimate-extras input{flex:0 0 auto;width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:var(--blue);box-shadow:none}
-.duty-estimate-extra-option:has(input:checked),.duty-estimate-charger-choices label:has(input:checked){background:rgba(63,124,255,.12);border-color:var(--blue)}
-.duty-estimate-charger-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
-.duty-estimate-charger-choices label{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:6px 5px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-size:12px;line-height:1.2;font-weight:700;text-align:center}
-.duty-estimate-charger-choices input{width:14px;height:14px}
-.duty-estimate-inputs input:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
-.duty-estimate-inputs input[aria-invalid="true"]{border-color:var(--red)}
+.duty-estimate-extra-option:has(input:checked),.duty-estimate-choices label:has(input:checked){background:rgba(63,124,255,.12);border-color:var(--blue)}
+.duty-estimate-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.duty-estimate-choices label{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:6px 5px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-size:12px;line-height:1.2;font-weight:700;text-align:center}
+.duty-estimate-choices input{width:14px;height:14px}
+.duty-estimate-choices b{display:block;margin-top:4px;font-size:12px}
+.duty-estimate-panel input:focus-visible,.duty-estimate-settings summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.duty-estimate-panel input[aria-invalid="true"]{border-color:var(--red)}
 .duty-estimate-error{color:var(--red);font-size:13px;line-height:1.5;margin:12px 0 0}
 .duty-estimate-error:empty{display:none}
 .duty-estimate-result{min-width:0;align-self:start;padding:16px;border:1px solid rgba(63,124,255,.25);border-radius:16px;background:linear-gradient(145deg,rgba(63,124,255,.15),rgba(63,124,255,.03))}
 .duty-estimate-total{font-size:30px;font-weight:900;letter-spacing:-.035em;overflow-wrap:anywhere}
 .duty-estimate-total-eur{margin-top:4px;font-size:14px;color:var(--muted)}
+.duty-estimate-settings{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.duty-estimate-settings summary{width:fit-content;min-height:44px;padding:12px 0;cursor:pointer;font-size:13px;font-weight:800}
+.duty-estimate-settings .duty-estimate-note{margin:0 0 14px}
+.duty-estimate-settings fieldset{min-width:0;margin:0;padding:0;border:0}
+.duty-estimate-settings-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.duty-estimate-settings-grid label{display:flex;flex-direction:column;gap:8px;min-width:0;font-size:12px;font-weight:700;color:var(--muted)}
+.duty-estimate-settings-grid input{min-width:0;min-height:44px;padding:10px 12px;border-radius:10px;font-size:16px}
+.duty-estimate-settings-actions{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 12px}
+.duty-estimate-settings-actions button{min-height:44px;font-size:13px}
+.duty-estimate-settings fieldset:disabled{opacity:.6}
+.duty-estimate-settings button:disabled{cursor:wait}
+#dutyEstimateSettingsStatus:empty{display:none}
+#dutyEstimateSettingsStatus[data-error="true"]{color:var(--red)}
 body[data-theme="light"] #view-tools .duty-estimate-note,
+body[data-theme="light"] .duty-estimate-settings-grid label,
 body[data-theme="light"] #view-tools .duty-estimate-total-eur{color:#617394}
 body[data-theme="light"] .duty-estimate-error{color:#b13a3a}
 @media(max-width:600px){
@@ -288,6 +303,8 @@ body[data-theme="light"] .duty-estimate-error{color:#b13a3a}
   .duty-estimate-panel{padding:14px}
   .duty-estimate-result{padding:14px}
   .duty-estimate-total{font-size:28px}
+  .duty-estimate-settings-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .duty-estimate-settings-actions button{flex:1 1 140px}
 }
 .danger-ghost{
   border-color:rgba(255,93,93,.22) !important;
