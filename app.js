@@ -54,7 +54,7 @@ let quickLocationSavingId = null;
 let pendingLocationStateUndo = null;
 let locationStateToastTimer = null;
 // Змінюй номер тут під час кожного оновлення застосунку.
-const APP_VERSION = '1.12.34';
+const APP_VERSION = '1.12.37';
 const APP_VERSION_KEY = 'notebook-crm-app-version';
 const THEME_KEY = 'notebook-crm-theme';
 const DASHBOARD_DELIVERY_NOTE_KEY = 'notebook-crm-dashboard-delivery-note';
@@ -1510,6 +1510,7 @@ function calcCost(item){
     + toNum(item.duty_cost)
     + toNum(item.olx_ad_cost)
     + toNum(item.engraving_cost)
+    + toNum(item.repair_cost)
     + toNum(item.ssd)
     + toNum(item.ram);
 }
@@ -1602,9 +1603,7 @@ function isMissingModelTypeColumnError(error){
   const message = String(error?.message || '').toLowerCase();
   const details = String(error?.details || '').toLowerCase();
   const hint = String(error?.hint || '').toLowerCase();
-  const code = String(error?.code || '').toLowerCase();
   return Boolean(
-    code === 'pgrst204' ||
     message.includes('model_type') ||
     details.includes('model_type') ||
     hint.includes('model_type')
@@ -1612,6 +1611,10 @@ function isMissingModelTypeColumnError(error){
 }
 
 function errorSummary(error){
+  if(['PGRST204', '42703'].includes(error?.code)
+    && [error.message, error.details, error.hint].some(value => String(value || '').includes('repair_cost'))){
+    return 'Поле «Ремонт» ще не підключене до бази. Виконай SQL-оновлення для витрат на ремонт.';
+  }
   const status = error?.status ? `HTTP ${error.status}: ` : '';
   const code = error?.code ? `[${error.code}] ` : '';
   return `${status}${code}${error?.message || 'невідома помилка'}`;
@@ -2930,8 +2933,9 @@ function renderGoals(){
   }
 
   const costByMonth = new Map(capitalizationChartMonths().map((row) => [row.month, row.amount == null ? null : Number(row.amount)]));
+  // A partial first month still has a known peak after the month rolls over.
   const activeByMonth = new Map((activeState === 'ready' ? activeMonths : [])
-    .map((row) => [row.month, row.quantity != null && (row.month === currentKey || (row.finalized && !row.partial))
+    .map((row) => [row.month, row.quantity != null && (row.month === currentKey || row.finalized)
       ? Number(row.quantity) : null]));
   // User-confirmed historical peaks also work before the server migration is installed.
   const recordedActivePeaks = { '2026-07': 20, '2026-08': 21, '2026-09': 22, '2026-10': 26 };
@@ -3542,6 +3546,7 @@ function openEditModal(id, mode = 'full'){
         </div>
         <div class="span-3 costs-grid completed-field">
           <div class="form-field"><label>Гравіювання, ₴</label><input id="engraving_cost" type="number" min="0" step="0.01" readonly /></div>
+          <div class="form-field"><label for="repair_cost">Ремонт, ₴</label><input id="repair_cost" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" required /></div>
           <div class="form-field cost-total-field"><label>Собівартість, ₴</label><input id="cost_display" disabled /></div>
         </div>
       </div>`;
@@ -3585,6 +3590,7 @@ function openEditModal(id, mode = 'full'){
   document.getElementById('dutyField')?.classList.toggle('completed-field', dutyValue !== '');
   document.getElementById('olx_ad_cost').value = item.olx_ad_cost ?? '';
   document.getElementById('engraving_cost').value = item.engraving_cost ?? getStockPrice('engraving');
+  document.getElementById('repair_cost').value = item.repair_cost ?? (normalizeStatus(item.status) === 'sold' ? 0 : 1);
   for(const id of ['engraving_cost']){
     const input = document.getElementById(id);
     let taps = 0, lastTap = 0;
@@ -3607,7 +3613,7 @@ function openEditModal(id, mode = 'full'){
     };
     input.onblur = () => { taps = 0; lastTap = 0; };
     input.oninput = () => {
-      const costs = Object.fromEntries(['ebay_price', 'delivery_cost', 'charger_cost', 'duty_cost', 'olx_ad_cost', 'engraving_cost', 'ssd', 'ram']
+      const costs = Object.fromEntries(['ebay_price', 'delivery_cost', 'charger_cost', 'duty_cost', 'olx_ad_cost', 'engraving_cost', 'repair_cost', 'ssd', 'ram']
         .map(key => [key, document.getElementById(key)?.value]));
       document.getElementById('cost_display').value = calcCost(costs);
     };
@@ -3630,11 +3636,12 @@ function openEditModal(id, mode = 'full'){
   document.getElementById('olx_link').oninput = syncOlxPriceVisibility;
   document.getElementById('olx_link').onchange = syncOlxPriceVisibility;
   document.getElementById('olx_ad_cost').oninput = document.getElementById('engraving_cost').oninput;
+  document.getElementById('repair_cost').oninput = document.getElementById('engraving_cost').oninput;
   syncOlxPriceVisibility();
   document.getElementById('telegram_link').value = item.telegram_link || '';
   document.getElementById('olxLinkField')?.classList.toggle('completed-field', Boolean(item.olx_link) && item.olx_ad_cost != null && item.olx_ad_cost !== '');
   document.getElementById('telegramLinkField')?.classList.toggle('completed-field', Boolean(item.telegram_link));
-  document.getElementById('cost_display').value = calcCost(item);
+  document.getElementById('cost_display').value = calcCost({ ...item, repair_cost: document.getElementById('repair_cost').value });
 
   const wrap = ensureSoldPriceField();
   if(wrap){
@@ -3786,6 +3793,15 @@ async function saveLaptop(event){
       return;
     }
 
+    const repairInput = document.getElementById('repair_cost');
+    if(repairInput && !repairInput.checkValidity()){
+      setCompletedFieldsCollapsed(false);
+      setModalSaveMessage('Вкажи вартість ремонту від 0 до 1 000 000 000 грн, до двох знаків після коми.');
+      repairInput.reportValidity();
+      repairInput.focus();
+      return;
+    }
+
     const payload = {
       number: document.getElementById('number').value.trim(),
       ebay_price: toNum(document.getElementById('ebay_price').value),
@@ -3806,6 +3822,7 @@ async function saveLaptop(event){
       engraving_cost: document.getElementById('engraving_cost')
         ? toNum(document.getElementById('engraving_cost').value)
         : getStockPrice('engraving'),
+      repair_cost: repairInput ? toNum(repairInput.value) : 1,
       ssd: document.getElementById('ssd')
         ? (document.getElementById('ssd').value.trim() === '' ? null : toNum(document.getElementById('ssd').value))
         : 0,
@@ -4132,6 +4149,7 @@ async function duplicateLaptop(id){
     duty_cost: item.duty_cost,
     olx_ad_cost: item.olx_ad_cost,
     engraving_cost: item.engraving_cost,
+    repair_cost: item.repair_cost ?? 1,
     serial_number: item.serial_number,
     tracking_number: item.tracking_number,
     olx_link: item.olx_link,
